@@ -9,6 +9,5 @@ jobs:
         with:
           python-version: '3.13'
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: uv venv .venv
-      - run: uv pip install -e . pytest
-      - run: uv run python -m pytest -q
+      - run: uv sync --frozen
+      - run: uv run --frozen python -m pytest -q

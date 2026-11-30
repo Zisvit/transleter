@@ -113,13 +113,14 @@ class TestTranslator(unittest.TestCase):
 
 
 class TestOfflineTranslator(unittest.TestCase):
+    @pytest.mark.skipif(
+        not os.environ.get("TRANSLETER_MODEL_TESTS"),
+        reason="offline model test; set TRANSLETER_MODEL_TESTS=1 to run",
+    )
     def test_batch(self):
         from transleter import OfflineTranslator
         texts = ["Press Start", "Game Over"]
-        try:
-            result = OfflineTranslator.translate_batch(texts)
-        except Exception as exc:
-            pytest.skip(f"offline model unavailable: {exc}")
+        result = OfflineTranslator.translate_batch(texts)
         self.assertEqual(len(result), 2)
         for t in result:
             self.assertGreater(len(t), 0)
@@ -130,6 +131,7 @@ class TestScreenCapture(unittest.TestCase):
     def setUp(self):
         self.cap = ScreenCapture()
 
+    @GUI_SKIP
     def test_capture(self):
         img = self.cap.grab_fullscreen()
         self.assertIsNotNone(img)
