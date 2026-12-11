@@ -1,94 +1,91 @@
 # Transleter
 
-Переводчик текста на экране в реальном времени: **скриншот → OCR → перевод → overlay**.
+Локальный переводчик экрана в реальном времени для Linux (EN → RU): захват экрана → OCR → перевод → вывод переведённых строк.
 
-Проект заточен под простой сценарий: сидишь в игре/приложении на английском, жмёшь хоткей — поверх появляется русский перевод.
+Версия: `0.2.0` (Rust rewrite).
 
-## Что внутри
+## Что делает
 
-- **OCR**: `pytesseract` + Tesseract (`eng` по умолчанию).
-- **Перевод**: Google Translate через `deep-translator` (онлайн) с fallback на offline MarianMT (`Helsinki-NLP/opus-mt-en-ru`, `transformers`).
-- **Overlay**:
-  - X11/XWayland — Qt helper (`overlay_helper.py`) с click-through (XShape)
-  - Wayland — нативный layer-shell overlay (`wayland_overlay.py`) для wlroots-совместимых композиторов
-- **Удобства**: кэш переводов, детекция изменений кадра, авто-выбор метода скриншота (`mss` или `spectacle`).
+- Захватывает экран (Wayland/X11) через системные утилиты.
+- Распознаёт текст через `tesseract` (TSV).
+- Группирует слова в строки и переводит EN→RU.
+- Кэширует переводы и использует простой frame-diff, чтобы не OCR-ить неизменившийся экран каждый раз.
+- Выводит результат в терминал; есть JSON-режим для интеграций.
 
-## Требования
+## Зависимости
 
-- Python 3.10+
-- Tesseract OCR (`tesseract-ocr`, для русского при необходимости `tesseract-ocr-rus`)
-- Для X11 overlay: PyQt5 + X11 (`libX11`, `libXext`)
-- Для Wayland overlay: композитор с поддержкой `wlr-layer-shell`
+### Системные
+- Rust toolchain (для сборки)
+- `tesseract-ocr` + языковые данные (например `eng`)
+- `curl` (для онлайн-перевода)
+- одна из утилит захвата экрана:
+  - Wayland: `grim` (предпочтительно) или `spectacle` / `gnome-screenshot`
+  - X11: `scrot` / `import` (ImageMagick) / `spectacle`
 
-## Установка
+## Сборка
 
 ```bash
-uv sync
-# или
-pip install -e .
+cargo build --release
 ```
 
-## Запуск
+Бинарник: `target/release/transleter`
+
+## Использование
 
 ```bash
-uv run transleter
-# или
-python transleter.py
+# один проход
+cargo run -- --once
+
+# непрерывный режим (Ctrl+C для выхода)
+cargo run -- --interval 2.0
+
+# JSON-вывод (по одному объекту на кадр)
+cargo run -- --once --json
+
+# другой язык OCR/направление перевода
+cargo run -- --ocr-lang eng --src en --dest ru
 ```
 
 Опции:
 
-```bash
-python transleter.py --help
-python transleter.py --interval 2.0 --ocr-lang eng --src en --dest ru
-python transleter.py --offline
-```
-
-| Опция | Что делает |
-|---|---|
-| `-i, --interval` | Интервал обновления (сек) |
-| `--ocr-lang` | Язык OCR (tesseract) |
-| `--src` / `--dest` | Языки перевода |
-| `--offline` | Не использовать онлайн-перевод, только MarianMT |
-| `--version` | Версия |
-
-## Управление
-
-- `F12` — вкл/выкл overlay
-- `Ctrl+Q` — выход
+- `-i, --interval <SEC>` — интервал обновления (по умолчанию 3.0)
+- `--ocr-lang <LANG>` — язык tesseract (по умолчанию `eng`)
+- `--src <LANG>` — исходный язык (по умолчанию `en`)
+- `--dest <LANG>` — целевой язык (по умолчанию `ru`)
+- `--once` — один проход и выход
+- `--json` — JSON-вывод
+- `--dump <PATH>` — сохранить sidecar JSON с последним результатом (`<PATH>.json`)
 
 ## Как это работает
 
-1. `ScreenCapture` снимает экран (`mss` или `spectacle`).
-2. `OCREngine` нормализует изображение и извлекает текст.
-3. `Translator` переводит строки (Google → fallback MarianMT), кеширует результат.
-4. Overlay рисует перевод поверх экрана, не перехватывая клики.
-
-## Проверка / тесты
-
-```bash
-uv run pytest -q
-# или
-python -m pytest -q
-```
-
-Переменные окружения для дополнительных тестов:
-
-- `TRANSLETER_NETWORK_TESTS=1` — реальные онлайн-переводы
-- `TRANSLETER_MODEL_TESTS=1` — offline MarianMT (нужна модель)
-- `TRANSLETER_AUDIT=1` + `python test_audit.py` — ручной аудит
+1. `capture`: делает скриншот экрана во временный файл.
+2. `diff`: сравнивает уменьшенную grayscale-копию с предыдущим кадром.
+3. `ocr`: запускает `tesseract ... tsv`, фильтрует шум, группирует слова в строки.
+4. `translate`: переводит строки через Google translate endpoint (`curl`), с кэшем.
+5. `app`: печатает результат и повторяет цикл.
 
 ## Ограничения
 
-- Качество зависит от Tesseract/OCR и шрифта в игре.
-- Онлайн-перевод требует сети; offline режим требует установленную модель/зависимости.
-- Wayland overlay работает не во всех композиторах (нужен layer-shell).
+- Глобальные хоткеи/прозрачный overlay-оверлей из Python-версии пока не портированы в Rust (текущая версия фокусируется на надёжном CLI-пайплайне).
+- Онлайн-перевод требует доступ к интернету и `curl`.
+- Для хорошего OCR нужны корректные tesseract language packs.
+- На Wayland/X11 доступность зависит от установленной утилиты захвата экрана.
+
+## Проверка
+
+```bash
+cargo check
+cargo test
+```
 
 ## Структура
 
 ```text
-transleter.py       # основной цикл: capture/OCR/translate/hotkeys
-overlay_helper.py   # Qt overlay (X11/XWayland)
-wayland_overlay.py  # Wayland layer-shell overlay
-test_*.py           # тесты
+src/
+  main.rs      # CLI
+  app.rs       # цикл обработки кадров
+  capture.rs   # захват экрана
+  ocr.rs       # tesseract TSV + группировка строк
+  translate.rs # перевод + кэш
+  diff.rs      # детекция изменений кадра
 ```
