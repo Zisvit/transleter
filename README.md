@@ -1,16 +1,18 @@
 # Transleter
 
-Переводчик текста на экране в реальном времени (EN→RU). Делает скриншот, распознаёт текст (OCR), переводит и показывает перевод поверх экрана через overlay.
+> Real-time EN→RU перевод текста с экрана: OCR + overlay поверх игр и приложений (X11/Wayland).
+
+Transleter делает скриншот экрана, распознаёт текст через Tesseract OCR, переводит его и показывает результат поверх окна через отдельный overlay.
 
 ## Возможности
 
-- OCR через `pytesseract` (Tesseract)
-- Перевод онлайн через Google Translate (`deep-translator`) с fallback на offline MarianMT (`transformers`)
-- Overlay поверх игр/приложений:
+- **OCR** через `pytesseract` (Tesseract)
+- **Перевод EN→RU**: онлайн Google Translate (`deep-translator`) + fallback на offline MarianMT (`transformers`)
+- **Overlay поверх приложений**
   - X11/XWayland: отдельный Qt helper с click-through через XShape
   - Wayland: нативный layer-shell overlay (wlroots-совместимые композиторы)
-- Горячие клавиши: `F12` — вкл/выкл overlay, `Ctrl+Q` — выход
-- Кэш переводов и простая детекция изменений кадра
+- **Горячие клавиши**: `F12` — вкл/выкл overlay, `Ctrl+Q` — выход
+- **Кэш переводов** и простая детекция изменений кадра
 
 ## Требования
 
@@ -23,11 +25,7 @@
 
 ```bash
 uv sync
-```
-
-Или через pip:
-
-```bash
+# или
 pip install -e .
 ```
 
@@ -57,11 +55,22 @@ GUI/сетевые тесты пропускаются автоматическ�
 
 - `TRANSLETER_NETWORK_TESTS=1` — тесты с реальным онлайн-переводом
 - `TRANSLETER_MODEL_TESTS=1` — тест offline MarianMT (требует модель)
-- `TRANSLETER_AUDIT=1` + запуск `python test_audit.py` — ручной аудит
+- `TRANSLETER_AUDIT=1` + `python test_audit.py` — ручной аудит
 
 ## Структура
 
-- `transleter.py` — основной цикл: захват экрана, OCR, перевод, IPC с overlay
-- `overlay_helper.py` — X11/Qt overlay helper
-- `wayland_overlay.py` — Wayland layer-shell overlay helper
-- `test_*.py` — тесты
+```text
+.
+├── transleter.py        # основной цикл: захват экрана, OCR, перевод, IPC с overlay
+├── overlay_helper.py    # X11/Qt overlay helper
+├── wayland_overlay.py   # Wayland layer-shell overlay helper
+├── test_*.py            # тесты
+└── pyproject.toml
+```
+
+## Как это работает
+
+1. Захват экрана (`mss` / `spectacle` fallback).
+2. OCR извлекает текст.
+3. Текст переводится (онлайн или offline).
+4. Перевод отправляется в overlay-процесс для отображения поверх экрана.
