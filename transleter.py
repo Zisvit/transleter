@@ -21,10 +21,16 @@ import socket
 from dataclasses import dataclass
 
 import numpy as np
-import pytesseract
+try:
+    import pytesseract
+except Exception:  # optional at import time; required for OCR runtime
+    pytesseract = None
 from PIL import Image, ImageFilter, ImageEnhance, ImageStat, ImageFont
 
-from deep_translator import GoogleTranslator
+try:
+    from deep_translator import GoogleTranslator
+except Exception:  # optional at import time; required for translation runtime
+    GoogleTranslator = None
 
 
 def _load_keyboard():
@@ -126,13 +132,21 @@ class ScreenCapture:
             sct = mss.MSS()
             shot = sct.grab(sct.monitors[1])
             return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        else:
-            subprocess.run(
-                ["spectacle", "--background", "--nonotify",
-                 "--fullscreen", "-o", self._path],
-                timeout=10, capture_output=True
-            )
-            return Image.open(self._path).copy()
+
+        ret = subprocess.run(
+            ["spectacle", "--background", "--nonotify",
+             "--fullscreen", "-o", self._path],
+            timeout=10, capture_output=True
+        )
+        if ret.returncode != 0:
+            stderr = (ret.stderr or b"").decode(errors="ignore").strip()
+            raise RuntimeError(f"spectacle capture failed ({ret.returncode}): {stderr}")
+        try:
+            img = Image.open(self._path)
+            img.load()
+            return img.copy()
+        except Exception as e:
+            raise RuntimeError(f"spectacle produced an invalid image: {e}") from e
 
     def grab_active(self) -> Image.Image | None:
         if self._session_type != "wayland":
@@ -144,7 +158,12 @@ class ScreenCapture:
         )
         if ret.returncode != 0:
             return None
-        return Image.open(self._path).copy()
+        try:
+            img = Image.open(self._path)
+            img.load()
+            return img.copy()
+        except Exception:
+            return None
 
 
 # ---------------------------------------------------------------------------
@@ -254,12 +273,12 @@ class OfflineTranslator:
 
 
 class TranslatorEngine:
-    def __init__(self, src="en", dest="ru"):
+    def __init__(self, src="en", dest="ru", offline=False):
         self._src = src
         self._dest = dest
         self._cache: dict[str, str] = {}
         self._lock = threading.Lock()
-        self._online = _check_internet()
+        self._online = False if offline else _check_internet()
         self._mode = "online" if self._online else "offline"
         self.stats = {"translated": 0, "cached": 0, "errors": 0}
 
@@ -267,7 +286,8 @@ class TranslatorEngine:
             self._translator = GoogleTranslator(source=src, target=dest)
         else:
             self._translator = None
-            print("  Переводчик: offline (MarianMT)")
+            if not offline:
+                print("  Переводчик: offline (MarianMT)")
 
     def _translate_online(self, texts: list[str]) -> list[str]:
         try:
@@ -366,17 +386,14 @@ class OverlayHelper:
     def __init__(self):
         self._sock_path = tempfile.mktemp(suffix=".sock")
         self._proc = None
-        self._sock = None
         self._visible = False
 
     def start(self):
         session_type = os.environ.get("XDG_SESSION_TYPE", "wayland")
-        if session_type == "wayland":
-            helper = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  "wayland_overlay.py")
-        else:
-            helper = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  "overlay_helper.py")
+        helper_name = "wayland_overlay.py" if session_type == "wayland" else "overlay_helper.py"
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), helper_name)
+        if not os.path.exists(helper):
+            raise FileNotFoundError(f"overlay helper not found: {helper}")
         self._proc = subprocess.Popen(
             [sys.executable, helper, self._sock_path],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -384,25 +401,25 @@ class OverlayHelper:
         for _ in range(50):
             if os.path.exists(self._sock_path):
                 time.sleep(0.1)
-                self._connect()
-                if self._sock:
+                if self._can_connect():
                     break
             time.sleep(0.1)
 
     def _alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def _connect(self):
-        if self._sock:
+    def _can_connect(self) -> bool:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(self._sock_path)
+            return True
+        except Exception:
+            return False
+        finally:
             try:
-                self._sock.close()
+                s.close()
             except Exception:
                 pass
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            self._sock.connect(self._sock_path)
-        except Exception:
-            self._sock = None
 
     def _send(self, msg: dict):
         if not self._alive():
@@ -505,12 +522,15 @@ class TransleterApp:
 
         self.capture = ScreenCapture()
         self.ocr = OCREngine(args.ocr_lang)
-        self.translator = TranslatorEngine(args.src, args.dest)
+        self.translator = TranslatorEngine(args.src, args.dest, offline=args.offline)
+
+        try:
+            pytesseract.get_tesseract_version()
+        except Exception as e:
+            print(f"  [!] Tesseract OCR не найден: {e}", file=sys.stderr)
+            print("      Установите пакет tesseract-ocr для работы распознавания.", file=sys.stderr)
 
         if args.offline:
-            self.translator._online = False
-            self.translator._mode = "offline"
-            self.translator._translator = None
             print("  Режим: offline (принудительно)")
 
         self._overlay = OverlayHelper()
@@ -684,12 +704,12 @@ class TransleterApp:
         print(f"  Захват: {self.capture._method} ({self.capture._session_type})")
         print(f"  Перевод: {self.translator._mode}")
         print(f"  Интервал: {self.interval}с")
-        print(f"  F12 — вкл/выкл | Ctrl+Q — выход")
-        session_type = os.environ.get("XDG_SESSION_TYPE", "x11")
+        print("  F12 — вкл/выкл | Ctrl+Q — выход")
+        session_type = os.environ.get("XDG_SESSION_TYPE", "wayland")
         if session_type == "wayland":
-            print(f"  Click-through: wl_region (native Wayland)")
+            print("  Click-through: wl_region (native Wayland)")
         else:
-            print(f"  Click-through: SHAPE (XWayland)")
+            print("  Click-through: SHAPE (XWayland)")
 
         try:
             self._thread.join()
@@ -707,6 +727,9 @@ class TransleterApp:
             pass
 
 
+__version__ = "0.1.0"
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="Transleter — переводчик игр")
     p.add_argument("-i", "--interval", type=float, default=3.0,
@@ -716,6 +739,7 @@ def parse_args():
     p.add_argument("--dest", default="ru", help="Целевой язык")
     p.add_argument("--offline", action="store_true",
                    help="Принудительно offline (MarianMT)")
+    p.add_argument("--version", action="version", version=f"transleter {__version__}")
     return p.parse_args()
 
 

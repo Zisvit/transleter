@@ -172,12 +172,12 @@ class OverlayWindow(QWidget):
             sfm = QFontMetrics(sf)
             sw = sfm.horizontalAdvance(self._status)
             sh = sfm.height()
-            sx = self.width() - sw - 12
+            sx = self.width() - sw - 18
             sy = 12
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 160))
-            p.drawRoundedRect(QRectF(float(sx - 6), float(sy - 2),
-                                     float(sh + 12), float(sh + 8)), 4, 4)
+            p.drawRoundedRect(QRectF(float(sx - 6), float(sy - 4),
+                                     float(sw + 12), float(sh + 8)), 4, 4)
             p.setPen(QColor(0, 255, 136))
             p.setBrush(Qt.NoBrush)
             p.setFont(sf)

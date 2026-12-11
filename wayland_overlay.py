@@ -331,6 +331,19 @@ class WaylandOverlay:
         self.layer_surface_id = -1
         self.buffer = None
         self._items = []
+        self._status = ""
+        self._font_path = self._find_font()
+
+    def _find_font(self) -> str:
+        for p in [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        ]:
+            if os.path.exists(p):
+                return p
+        return ""
 
     def init(self):
         self.wl.connect()
@@ -432,19 +445,20 @@ class WaylandOverlay:
         self._items = items
         self._render()
 
+    def set_status(self, text: str):
+        self._status = text
+        self._render()
+
+    def _load_font(self, size: int):
+        if self._font_path:
+            try:
+                return ImageFont.truetype(self._font_path, max(8, size))
+            except Exception:
+                pass
+        return ImageFont.load_default()
+
     def _render(self):
         b = self.buffer
-        b._mm[:] = b'\x00' * (b.stride * b.height)
-
-        if not self._items:
-            b.commit()
-            self.wl.surface_damage_buffer(self.surface_id, 0, 0, self.width, self.height)
-            self.wl.surface_attach(self.surface_id, self.buffer.buffer_id, 0, 0)
-            self.wl.surface_commit(self.surface_id)
-            self.wl.sync_roundtrip()
-            return
-
-        FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         img = Image.new('RGBA', (self.width, self.height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
@@ -455,7 +469,7 @@ class WaylandOverlay:
             if w < 4 or h < 4 or not text:
                 continue
 
-            font = ImageFont.truetype(FONT_PATH, max(8, font_size))
+            font = self._load_font(int(font_size) if font_size else max(8, h))
             bbox_font = font.getbbox(text)
             top = bbox_font[1]
 
@@ -464,6 +478,20 @@ class WaylandOverlay:
 
             draw.rectangle([x1, y1, x2, y2], fill=(0, 0, 0, 200))
             draw.text((tx, ty), text, font=font, fill=(0, 255, 136, 255))
+
+        if self._status:
+            sf = self._load_font(14)
+            sb = draw.textbbox((0, 0), self._status, font=sf)
+            sw = sb[2] - sb[0]
+            sh = sb[3] - sb[1]
+            sx = self.width - sw - 18
+            sy = 10
+            draw.rounded_rectangle(
+                [sx - 6, sy - 4, sx + sw + 6, sy + sh + 6],
+                radius=4,
+                fill=(0, 0, 0, 160),
+            )
+            draw.text((sx, sy), self._status, font=sf, fill=(0, 255, 136, 255))
 
         raw = img.tobytes('raw', 'BGRA')
         b._mm[:] = raw
@@ -475,6 +503,8 @@ class WaylandOverlay:
         self.wl.sync_roundtrip()
 
     def hide(self):
+        self._items = []
+        self._status = ""
         b = self.buffer
         b._mm[:] = b'\x00' * (b.stride * b.height)
         b.commit()
@@ -542,14 +572,15 @@ def main():
 
             cmd = msg.get("cmd")
             if cmd == "show":
-                items = [(it["bbox"], it.get("text", ""), it.get("font_size", 0)) for it in msg.get("items", [])]
+                items = [(it.get("bbox", [0, 0, 0, 0]), it.get("text", ""), it.get("font_size", 0))
+                         for it in msg.get("items", [])]
                 overlay.push_items(items)
             elif cmd == "hide":
                 overlay.hide()
             elif cmd == "quit":
                 break
             elif cmd == "status":
-                pass
+                overlay.set_status(msg.get("text", ""))
     except KeyboardInterrupt:
         pass
     finally:
